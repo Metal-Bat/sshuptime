@@ -3,6 +3,8 @@ name = "sshuptime"
 version = "0.1.0"
 description = "Async terminal infrastructure dashboard with an SSH gateway"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Erfan", email = "erfan.ehsany@outlook.com" }
 ]

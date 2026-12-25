@@ -34,7 +34,7 @@ Clone the repository and run it from the checkout (Python 3.14 or newer and
 [uv](https://docs.astral.sh/uv/getting-started/installation/) are required):
 
 ```sh
-git clone git@github.com:Metal-Bat/sshuptime.git
+git clone https://github.com/Metal-Bat/sshuptime.git
 cd sshuptime
 uv sync
 uv run sshuptime demo  # sample data; no SSH setup needed
@@ -44,16 +44,15 @@ uv run sshuptime live  # live data from this machine
 To install the command outside a checkout, use uv's isolated tool environment:
 
 ```sh
-uv tool install --python 3.14 'git+ssh://git@github.com/Metal-Bat/sshuptime.git'
+uv tool install --python 3.14 'git+https://github.com/Metal-Bat/sshuptime.git'
 sshuptime demo
 ```
 
-The Git commands require GitHub SSH access to this repository and its project
-files to be committed and pushed. `uv tool install` installs the `sshuptime`
-executable and its dependencies in an isolated environment. uv can download
+These commands use HTTPS, so no GitHub account or SSH key is needed.
+`uv tool install` installs the `sshuptime` executable and its dependencies in an isolated environment. uv can download
 Python 3.14 if it is not installed. If uv warns that the tool directory is not
 on `PATH`, run `uv tool update-shell` and
-open a new shell. Use `uv tool upgrade sshuptime` after pushing updates, or
+open a new shell. Use `uv tool upgrade sshuptime` to get updates, or
 `uv tool uninstall sshuptime` to remove it. See [uv's tool guide](https://docs.astral.sh/uv/guides/tools/)
 for details.
 
@@ -444,9 +443,9 @@ checkout. Do not make the system host key group/world-readable or grant the
 service user an ACL on it: the ACL mask can change the file's group permission
 bits, and OpenSSH can then reject the key (see [acl(5)](https://man7.org/linux/man-pages/man5/acl.5.html)
 and [sshd_config(5)](https://man7.org/linux/man-pages/man5/sshd_config.5.html)).
-If you previously added an ACL for `erfan` on that system key, remove it with
-`sudo setfacl -x u:erfan /etc/ssh/ssh_host_ed25519_key` and verify that the key
-is still owned by root with mode `600` using
+If you previously added an ACL for the service user on that system key, remove
+it with `sudo setfacl -x u:LINUX_USER /etc/ssh/ssh_host_ed25519_key` (replace
+`LINUX_USER` with that account) and verify that the key is still owned by root with mode `600` using
 `stat -c '%a %U %G' /etc/ssh/ssh_host_ed25519_key`.
 
 If the service log says `Permission denied: '/etc/ssh/ssh_host_ed25519_key'`,
@@ -506,18 +505,18 @@ Linger also starts the user manager at boot. If the journal shows repeated
 After changing the YAML or unit, run `systemctl --user restart sshuptime.service`
 (and `systemctl --user daemon-reload` first if the unit changed).
 
-To use your own dashboard login name, set `ssh.username: "erfan"` in the YAML
+To use your own dashboard login name, set `ssh.username: "alice"` in the YAML
 used by the service, restart it, and connect with that name. Replace `8022`
-below with your configured `ssh.port` (for example, `2244` on `rpi4`):
+below with your configured `ssh.port` (for example, `2244`):
 
 ```sh
 systemctl --user restart sshuptime.service
-ssh -t -p 8022 erfan@SERVER_IP_OR_DNS
+ssh -t -p 8022 alice@SERVER_IP_OR_DNS
 ```
 
 `daemon-reload` reads changes to the unit file; `enable --now` does not restart
 an already running service or reload YAML. The startup log prints the accepted
-dashboard username (`user erfan` in this example). If it still says
+dashboard username (`user alice` in this example). If it still says
 `user monitor`, check the unit's `WorkingDirectory`, the YAML in that directory, and
 any `--username` flag, `SSHUPTIME_SSH__USERNAME` environment variable, or
 checkout `.env` value overriding the YAML.
@@ -558,7 +557,7 @@ ssh-keygen -t ed25519 -f ./ssh_host_ed25519_key -N ''
 cp ~/.ssh/authorized_keys ./dashboard_authorized_keys
 ```
 
-The `cp` line is for servers like `rpi4` where this Linux account's existing
+The `cp` line is for servers where this Linux account's existing
 `authorized_keys` already lists the clients you want to admit. If that file is
 absent or you want a different set of clients, copy their **public** keys into
 `dashboard_authorized_keys` instead. For example, if the client can
@@ -604,3 +603,7 @@ Design references: [Yazi](https://yazi-rs.github.io/),
 [witr](https://github.com/pranshuparmar/witr), and
 [btop](https://github.com/aristocratos/btop). Built with
 [Textual](https://textual.textualize.io/) and [AsyncSSH](https://asyncssh.readthedocs.io/).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
