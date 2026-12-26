@@ -3,6 +3,7 @@
 import asyncio
 import re
 from collections import deque
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import ClassVar
 
@@ -277,6 +278,18 @@ class Inventory(Horizontal):
             log.scroll_to(y=scroll, animate=False)
 
 
+@dataclass
+class Place:
+    """Where the viewer was before the runtime tabs are rebuilt."""
+
+    runtime: str | None = None
+    categories: dict[str, str] = field(default_factory=dict)
+    views: dict[tuple[str, str], tuple[str | None, int | None, bool, str]] = field(
+        default_factory=dict
+    )
+    focused: tuple[str, str] | None = None
+
+
 class UptimeApp(App):
     """Render injected snapshots as a live, keyboard-friendly Textual dashboard."""
 
@@ -375,6 +388,51 @@ class UptimeApp(App):
         finally:
             self.busy = False
 
+    def remember_place(self, tabs: TabbedContent) -> Place:
+        """Record tabs by name: pane IDs shift when a runtime appears or leaves."""
+        place = Place()
+        for i, (runtime, categories) in enumerate(self.topology):
+            if tabs.active == f"runtime-{i}":
+                place.runtime = runtime
+            nested = tabs.query_one(f"#runtime-{i}").query(TabbedContent).first()
+            for j, (category, _) in enumerate(categories):
+                if nested.active == f"category-{i}-{j}":
+                    place.categories[runtime] = category
+        for key, view in self.views.items():
+            place.views[key] = (
+                view.selected,
+                view.sort_column,
+                view.sort_descending,
+                view.query_one(TabbedContent).active,
+            )
+            if view.query_one(DataTable).has_focus:
+                place.focused = key
+        return place
+
+    def restore_place(self, tabs: TabbedContent, place: Place) -> None:
+        """Return to the same tabs, sort, and selection where they still exist."""
+        for i, (runtime, categories) in enumerate(self.topology):
+            if runtime == place.runtime:
+                tabs.active = f"runtime-{i}"
+            nested = tabs.query_one(f"#runtime-{i}").query(TabbedContent).first()
+            for j, (category, _) in enumerate(categories):
+                if category == place.categories.get(runtime):
+                    nested.active = f"category-{i}-{j}"
+        for key, (selected, column, descending, inspector) in place.views.items():
+            view = self.views.get(key)
+            if view is None:
+                continue
+            if column is not None and column < len(view.headers):
+                view.sort_column = column
+                view.sort_descending = descending
+                view.update_sort_headers()
+            view.selected = selected
+            panes = view.query_one(TabbedContent)
+            if any(pane.id == inspector for pane in panes.query(TabPane)):
+                panes.active = inspector
+        if place.focused in self.views:
+            self.views[place.focused].query_one(DataTable).focus()
+
     async def apply_snapshot(self, snapshot: Snapshot) -> None:
         topology = tuple(
             (
@@ -393,7 +451,7 @@ class UptimeApp(App):
         )
         if topology != self.topology:
             tabs = self.query_one("#runtimes", TabbedContent)
-            active = tabs.active
+            place = self.remember_place(tabs)
             await tabs.clear_panes()
             self.views.clear()
             for i, (runtime, categories) in enumerate(snapshot.inventory.items()):
@@ -409,9 +467,8 @@ class UptimeApp(App):
                     await nested.add_pane(
                         TabPane(category, view, id=f"category-{i}-{j}")
                     )
-            if active and any(p.id == active for p in tabs.query(TabPane)):
-                tabs.active = active
             self.topology = topology
+            self.restore_place(tabs, place)
         for key, label, value in (
             ("host", "HOST", snapshot.host_info.hostname),
             ("ip", "IP", snapshot.host_info.ip),

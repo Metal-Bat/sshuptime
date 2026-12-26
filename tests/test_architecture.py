@@ -138,7 +138,9 @@ def test_source_settings_reach_each_runtime(monkeypatch, tmp_path):
         return Client()
 
     monkeypatch.setattr(docker, "from_env", connect)
-    assert DockerCollector(settings).collect_sync()["Containers"] == []
+    inventory = DockerCollector(settings).collect_sync()
+    assert inventory is not None
+    assert inventory["Containers"] == []
     assert seen["timeout"] == 1.25
     assert PodmanCollector(settings=settings).socket_path == str(socket)
     kube = KubernetesCollector(settings=settings)

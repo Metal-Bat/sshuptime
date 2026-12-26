@@ -174,11 +174,14 @@ process can read; restricted crontabs need appropriate server permissions.
 Docker and Podman show running and stopped containers, networks, and volumes; container details include inspect
 JSON, stats where available, and bounded recent logs. Kubernetes shows pods, nodes,
 and services from the configured context, plus inspect JSON and bounded pod logs.
+Pods with several containers share that limit, and each line names its container.
 The collector uses local Docker/Podman sockets and kubeconfig or in-cluster access.
 Missing runtimes are omitted. A source error retains its last inventory and appears
 in the event stream/host status; healthy sources keep updating. Restart to pick up
-source path/context changes. Inspect JSON redacts common credential fields and
-container environment variables, but review access to this dashboard before
+source path/context changes. Inspect JSON redacts common credential fields,
+container environment variables, and recognizable inline credentials such as
+`--password=…`, but container logs are shown as written. Redaction cannot catch
+every format, so review access to this dashboard before
 sharing production metadata.
 
 ### Kubernetes permissions required

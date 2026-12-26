@@ -62,6 +62,7 @@ def test_redaction_and_container_mapping(monkeypatch):
 
     monkeypatch.setattr(docker, "from_env", lambda **kwargs: Client())
     result = DockerCollector().collect_sync()
+    assert result is not None
     assert [r.state for r in result["Containers"]] == ["running", "stopped"]
     assert result["Containers"][0].cpu == 200
     assert result["Containers"][0].memory == "100 MiB"
