@@ -3,6 +3,7 @@
 import asyncio
 import os
 from pathlib import Path
+from typing import Any
 
 from .config import SourceSettings
 from .models import Resource
@@ -25,6 +26,35 @@ class KubernetesCollector:
         self.views = runtime_views("Pods", "Nodes", "Services")
         self.kubeconfig = kubeconfig or self.settings.kubeconfig
         self.context = context or self.settings.kube_context
+
+    async def _pod_logs(self, api: Any, pod: Any) -> list[str]:
+        """Read each container's log; the API rejects unnamed multi-container reads."""
+        names = [c.name for c in getattr(pod.spec, "containers", None) or []] or [None]
+        lines = max(1, self.settings.log_lines // len(names))
+        max_bytes = max(1, self.settings.log_bytes // len(names))
+
+        async def read(container: str | None) -> list[str]:
+            try:
+                payload = await api.read_namespaced_pod_log(
+                    pod.metadata.name,
+                    pod.metadata.namespace,
+                    tail_lines=lines,
+                    timestamps=True,
+                    _request_timeout=self.settings.request_timeout,
+                    **({"container": container} if container else {}),
+                )
+            except Exception:  # noqa: BLE001 - pods may disappear or deny log access
+                return []
+            tail = log_tail(payload, lines=lines, max_bytes=max_bytes)
+            return (
+                [f"[{container}] {line}" for line in tail] if len(names) > 1 else tail
+            )
+
+        return [
+            line
+            for tail in await asyncio.gather(*(read(name) for name in names))
+            for line in tail
+        ]
 
     async def collect(self) -> dict[str, list[Resource]] | None:
         """List cluster resources and isolate per-kind permission failures."""
@@ -90,20 +120,7 @@ class KubernetesCollector:
                     "crashed",
                     "failed",
                 }:
-                    try:
-                        logs = log_tail(
-                            await api.read_namespaced_pod_log(
-                                name,
-                                namespace,
-                                tail_lines=self.settings.log_lines,
-                                timestamps=True,
-                                _request_timeout=self.settings.request_timeout,
-                            ),
-                            lines=self.settings.log_lines,
-                            max_bytes=self.settings.log_bytes,
-                        )
-                    except Exception:  # noqa: BLE001,S110 - pods may disappear or deny log access  # nosec B110
-                        pass
+                    logs = await self._pod_logs(api, pod)
                 pod_rows.append(
                     Resource(
                         id=pod.metadata.uid or f"{namespace}/{name}",

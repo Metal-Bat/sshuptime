@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .config import SourceSettings
 from .models import Resource
+from .source_utils import redact_text
 
 PERIODIC = ("hourly", "daily", "weekly", "monthly")
 NICKNAMES = {
@@ -19,6 +20,7 @@ NICKNAMES = {
     "@monthly",
     "@weekly",
     "@daily",
+    "@midnight",
     "@hourly",
 }
 ENVIRONMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*=")
@@ -232,6 +234,13 @@ class CronCollector:
             return []
         output, warning = await self._journal_history()
         attach_history(jobs, output, warning, max_entries=self.settings.log_lines)
+        # Redact only after matching: the journal records the original command.
+        for job in jobs:
+            command = str(job.manifest["command"])
+            redacted = redact_text(command)
+            if redacted != command:
+                job.manifest["command"] = redacted
+                job.name = redacted[:64]
         return jobs
 
     async def _user_crontab(self) -> str | None:

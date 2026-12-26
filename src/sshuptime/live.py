@@ -19,7 +19,10 @@ from .engines import DockerCollector, PodmanCollector
 from .kubernetes import KubernetesCollector
 from .models import HostInfo, Resource, RuntimeStrategy, Snapshot
 from .presentation import default_view, runtime_views
-from .source_utils import memory_text, safe_json
+from .source_utils import memory_text, redact_arguments, redact_text, safe_json
+
+# Below the dashboard's ten-second limit, so one slow source cannot stale the rest.
+SOURCE_DEADLINE = 8.0
 
 
 def default_route_interfaces() -> list[str]:
@@ -108,6 +111,16 @@ class SystemCollector:
             inventory["Services"] = services
         failed = [service for service in services or [] if service.state == "failed"]
         errors = failed + journal
+        if services is None:
+            errors.append(
+                Resource(
+                    id="services-unavailable",
+                    name="Service status unavailable",
+                    state="unavailable",
+                    info="systemd is not running or systemctl did not answer",
+                    manifest={"source": "systemctl"},
+                )
+            )
         if not errors:
             errors = [
                 Resource(
@@ -160,7 +173,11 @@ class SystemCollector:
                     cpu = 0.0
                 else:
                     cpu = sampled.cpu_percent(interval=None)
-                command = " ".join(data["cmdline"] or []) or data["name"] or str(pid)
+                command = (
+                    " ".join(redact_arguments(data["cmdline"] or []))
+                    or data["name"]
+                    or str(pid)
+                )
                 rss = data["memory_info"].rss if data["memory_info"] else None
                 state = str(data["status"] or "unknown")
                 rows.append(
@@ -303,7 +320,9 @@ class SystemCollector:
             unit = str(
                 entry.get("_SYSTEMD_UNIT") or entry.get("SYSLOG_IDENTIFIER") or "kernel"
             )
-            message = " ".join(str(entry.get("MESSAGE") or "No message").split())
+            message = redact_text(
+                " ".join(str(entry.get("MESSAGE") or "No message").split())
+            )
             rows.append(
                 Resource(
                     id=cursor,
@@ -357,14 +376,33 @@ class LiveCollector:
         self.last_inventory: dict[str, dict[str, list[Resource]]] = {}
         self.last_error: dict[str, str] = {}
         self.last_states: dict[tuple[str, str, str], str] = {}
+        self.pending: dict[str, asyncio.Task[dict[str, list[Resource]] | None]] = {}
         self.lock = asyncio.Lock()
+
+    async def _collect_runtime(
+        self, strategy: RuntimeStrategy
+    ) -> dict[str, list[Resource]] | None:
+        """Bound one source, and never start it again while it is still running.
+
+        Cancelling cannot stop an SDK thread, so a late collection is kept and its
+        result is used by the next snapshot.
+        """
+        task = self.pending.get(strategy.name)
+        if task is None:
+            task = asyncio.ensure_future(strategy.collect())
+            self.pending[strategy.name] = task
+        done, _ = await asyncio.wait({task}, timeout=SOURCE_DEADLINE)
+        if not done:
+            raise TimeoutError(f"no answer within {SOURCE_DEADLINE:g}s")
+        del self.pending[strategy.name]
+        return task.result()
 
     async def snapshot(self) -> Snapshot:
         """Collect host data and merge independently available runtimes."""
         async with self.lock:
             system_task = asyncio.create_task(self.system.collect())
             runtime_results = await asyncio.gather(
-                *(strategy.collect() for strategy in self.strategies),
+                *(self._collect_runtime(strategy) for strategy in self.strategies),
                 return_exceptions=True,
             )
             metrics, system_inventory = await system_task
@@ -425,7 +463,12 @@ class LiveCollector:
         self, inventory: dict[str, dict[str, list[Resource]]]
     ) -> list[str]:
         """Report state transitions only for fresh runtime observations."""
-        states: dict[tuple[str, str, str], str] = {}
+        # Keep an unreachable runtime's states to compare once it answers again.
+        states = {
+            key: state
+            for key, state in self.last_states.items()
+            if key[0] in self.last_error
+        }
         events = []
         for runtime, categories in inventory.items():
             if runtime in self.last_error:
